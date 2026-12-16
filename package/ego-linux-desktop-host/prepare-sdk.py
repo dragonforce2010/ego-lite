@@ -9,8 +9,9 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-SDK_URL = 'https://github.com/citrolabs/ego-lite/releases/download/v2.2.0/ego-browser-v2.2.0.zip'
-SDK_SHA256 = 'a81348305c4edc3f9cdda8c4408b98b7ce740365b8f4efc9931dd0e7f5555eba'
+SDK_VERSION = '2.3.0'
+SDK_URL = 'https://github.com/citrolabs/ego-lite/releases/download/v2.3.0/ego-browser-v2.3.0.zip'
+SDK_SHA256 = '0f4ad8bade2472d3141d9e580ebfeda617644628ca7a4bc516351f2b27f7747a'
 
 
 def main():
@@ -63,13 +64,26 @@ def main():
         identity = 'return `browser-host:${parentPid}`;'
         if text.count(clipboard) != 1 or text.count(identity) != 1:
             raise RuntimeError('Pinned SDK adaptation anchor changed')
-        text = text.replace(clipboard, clipboard + '\n    if (platform === "linux" && typeof globalThis.ego?.beginClipboardTransaction === "function") return globalThis.ego.beginClipboardTransaction(input);', 1)
-        text = text.replace(identity, 'return typeof globalThis.ego?.browserInstanceId === "string" ? globalThis.ego.browserInstanceId : `browser-host:${parentPid}`;', 1)
+        text = text.replace(
+            clipboard,
+            clipboard + '\n    if (platform === "linux" && typeof globalThis.ego?.beginClipboardTransaction === "function") return globalThis.ego.beginClipboardTransaction(input);',
+            1,
+        )
+        text = text.replace(
+            identity,
+            'return typeof globalThis.ego?.browserInstanceId === "string" ? globalThis.ego.browserInstanceId : `browser-host:${parentPid}`;',
+            1,
+        )
         bundle.write_text(text)
         (extracted / 'LICENSE').write_bytes((ROOT.parents[1] / 'LICENSE').read_bytes())
-        (extracted / 'SOURCE.txt').write_text('SDK v2.2.0\nOriginal SHA-256: ' + SDK_SHA256 + '\nAdaptations: Linux clipboard transaction; host instance identity\nAdapted bundle SHA-256: ' + hashlib.sha256(bundle.read_bytes()).hexdigest() + '\n')
+        (extracted / 'SOURCE.txt').write_text(
+            f'SDK v{SDK_VERSION}\n'
+            f'Original SHA-256: {SDK_SHA256}\n'
+            'Adaptations: Linux clipboard transaction; host instance identity\n'
+            f'Adapted bundle SHA-256: {hashlib.sha256(bundle.read_bytes()).hexdigest()}\n'
+        )
         extracted.rename(target)
-    print('Prepared verified SDK v2.2.0; only the two documented host adapters were applied')
+    print(f'Prepared verified SDK v{SDK_VERSION}; only the two documented host adapters were applied')
 
 
 if __name__ == '__main__':

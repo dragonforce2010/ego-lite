@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
-import { createPermissionPrompts, MAX_PENDING_PERMISSION_CALLBACKS, MAX_PERMISSION_CALLBACKS, MAX_PERMISSION_PROMPTS } from './permission-prompts.mjs';
+import { createPermissionPrompts, mapPermissionReason, MAX_PENDING_PERMISSION_CALLBACKS, MAX_PERMISSION_CALLBACKS, MAX_PERMISSION_PROMPTS } from './permission-prompts.mjs';
 
 let nextFrameId = 1;
 function frame(url) {
@@ -558,4 +558,31 @@ test('failed handoff rejects its queued group and leaves the scheduler usable', 
   dialogs[0].resolve(true);
   await tick();
   assert.deepEqual(next, [true]);
+});
+
+test('maps Electron permissions to upstream user-control reason keys and invokes onSettled once', async () => {
+  assert.equal(mapPermissionReason('notifications'), 'notifications');
+  assert.equal(mapPermissionReason('geolocation'), 'location');
+  assert.equal(mapPermissionReason('media', { mediaTypes: ['video'] }), 'camera');
+  assert.equal(mapPermissionReason('media', { mediaTypes: ['audio'] }), 'microphone');
+  assert.equal(mapPermissionReason('media', { mediaTypes: ['video', 'audio'] }), 'pan_tilt_zoom_microphone');
+  assert.equal(mapPermissionReason('clipboard-read'), 'clipboard');
+  assert.equal(mapPermissionReason('openExternal'), 'protocol_handler');
+  assert.equal(mapPermissionReason('unknown-custom-perm'), 'permission_prompt');
+
+  const { prompts, dialogs } = harness();
+  const page = contents();
+  const queuedReasons = [];
+  const settledReasons = [];
+  prompts.track(page, reason => queuedReasons.push(reason), reason => settledReasons.push(reason));
+  const result = request(prompts, page, 'geolocation');
+  assert.deepEqual(queuedReasons, ['location']);
+  assert.deepEqual(settledReasons, []);
+  await tick();
+  assert.equal(dialogs.length, 1);
+  assert.equal(dialogs[0].reason, 'location');
+  dialogs[0].resolve(false);
+  await tick();
+  assert.deepEqual(result, [false]);
+  assert.deepEqual(settledReasons, ['location']);
 });
