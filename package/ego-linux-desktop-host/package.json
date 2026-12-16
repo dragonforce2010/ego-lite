@@ -1,8 +1,8 @@
 {
   "name": "ego-linux-desktop-host",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "private": true,
-  "description": "Opt-in Linux reference host for the ego-browser SDK with a visible isolated Spaces UI",
+  "description": "Opt-in Linux reference host for the ego-browser SDK with a macOS-inspired isolated Spaces UI",
   "license": "MIT",
   "type": "module",
   "main": "main.mjs",
@@ -11,7 +11,8 @@
   },
   "scripts": {
     "prepare:sdk": "python3 prepare-sdk.py",
-    "start": "python3 start-browser.py"
+    "start": "python3 start-browser.py",
+    "test": "node --test permission-prompts.test.mjs snapshot.test.mjs"
   },
   "engines": {
     "node": ">=22"

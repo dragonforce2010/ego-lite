@@ -5,6 +5,39 @@ export const MAX_PERMISSION_PROMPTS = 32; // Includes the active dialog, even wh
 export const MAX_PERMISSION_CALLBACKS = 32; // Per prompt, including the first request.
 export const MAX_PENDING_PERMISSION_CALLBACKS = 256; // Across all prompts, including callbacks awaiting delivery.
 
+const PERMISSION_REASON_KEYS = Object.freeze({
+  notifications: 'notifications',
+  geolocation: 'location',
+  midi: 'midi',
+  midiSysex: 'midi',
+  'clipboard-read': 'clipboard',
+  'clipboard-sanitized-write': 'clipboard',
+  'storage-access': 'storage_access',
+  'top-level-storage-access': 'storage_access',
+  'window-management': 'window_management',
+  'local-fonts': 'local_fonts',
+  openExternal: 'protocol_handler',
+  hid: 'hid',
+  serial: 'serial',
+  usb: 'usb',
+  bluetooth: 'bluetooth',
+  'local-network-access': 'local_network_access',
+});
+
+export function mapPermissionReason(permission, details) {
+  if (permission === 'media') {
+    const types = Array.isArray(details?.mediaTypes) ? details.mediaTypes : [];
+    const hasVideo = types.includes('video');
+    const hasAudio = types.includes('audio');
+    if (hasVideo && !hasAudio) return 'camera';
+    if (hasAudio && !hasVideo) return 'microphone';
+    if (hasVideo && hasAudio) return 'pan_tilt_zoom_microphone';
+    return 'permission_prompt';
+  }
+  if (permission === 'camera-pan-tilt-zoom') return 'pan_tilt_zoom_microphone';
+  return PERMISSION_REASON_KEYS[permission] ?? 'permission_prompt';
+}
+
 export function createPermissionPrompts(show) {
   const states = new WeakMap();
   const queue = [];
@@ -69,12 +102,20 @@ export function createPermissionPrompts(show) {
     deliver(entry, takeCallbacks(entry), allowed);
   }
 
+  function finishLifecycle(entry) {
+    if (entry.finished) return;
+    entry.finished = true;
+    try { entry.state.onSettled(entry.reason); } catch { /* Do not strand the queue. */ }
+  }
+
   function cancel(entry) {
     const index = queue.indexOf(entry);
     if (index !== -1) queue.splice(index, 1);
     const callbacks = takeCallbacks(entry);
-    if (active === entry) { try { entry.controller.abort(); } catch {} }
+    const wasActive = active === entry;
+    if (wasActive) { try { entry.controller.abort(); } catch {} }
     deliver(entry, callbacks, false);
+    if (!wasActive) finishLifecycle(entry);
   }
 
   function invalidate(contents, mainFrame) {
@@ -86,7 +127,10 @@ export function createPermissionPrompts(show) {
     if (canceledActive) canceled.unshift(canceledActive);
     const completions = canceled.map(entry => [entry, takeCallbacks(entry)]);
     if (canceledActive) { try { canceledActive.controller.abort(); } catch {} }
-    for (const [entry, callbacks] of completions) deliver(entry, callbacks, false);
+    for (const [entry, callbacks] of completions) {
+      deliver(entry, callbacks, false);
+      if (entry !== canceledActive) finishLifecycle(entry);
+    }
     pump();
   }
 
@@ -97,6 +141,7 @@ export function createPermissionPrompts(show) {
       settle(entry, valid && allowed);
     }
     if (active === entry) active = undefined;
+    finishLifecycle(entry);
     pump();
   }
 
@@ -106,19 +151,25 @@ export function createPermissionPrompts(show) {
     try {
       while (!active && queue.length) {
         const entry = queue.shift();
-        if (!current(entry)) { settle(entry, false); continue; }
+        if (!current(entry)) { settle(entry, false); finishLifecycle(entry); continue; }
         active = entry;
         entry.controller = new AbortController();
         Promise.resolve().then(() => {
           if (entry.done || !current(entry)) return false;
-          return show({ permission: entry.permission, origin: entry.origin, signal: entry.controller.signal });
+          return show({
+            permission: entry.permission,
+            reason: entry.reason,
+            origin: entry.origin,
+            signal: entry.controller.signal,
+            contents: entry.contents,
+          });
         }).then(allowed => complete(entry, allowed === true), () => complete(entry, false));
       }
     } finally { pumping = false; }
   }
 
-  function track(contents, onQueued = () => {}) {
-    const state = { mainNavigating: false, pending: new Map(), denied: new Set(), onQueued };
+  function track(contents, onQueued = () => {}, onSettled = () => {}) {
+    const state = { mainNavigating: false, pending: new Map(), denied: new Set(), onQueued, onSettled };
     states.set(contents, state);
     contents.on('did-start-navigation', (event, _url, inPlace, main) => {
       if ((event.isSameDocument ?? inPlace) === true) return;
@@ -167,13 +218,14 @@ export function createPermissionPrompts(show) {
         return;
       }
       if (queue.length + (active ? 1 : 0) >= MAX_PERMISSION_PROMPTS || pendingCallbacks >= MAX_PENDING_PERMISSION_CALLBACKS) { reject(callback); return; }
-      const entry = { contents, state, permission, ...identity, key, callbacks: [callback], done: false };
+      const reason = mapPermissionReason(permission, details);
+      const entry = { contents, state, permission, reason, ...identity, key, callbacks: [callback], done: false, finished: false };
       pendingCallbacks++;
       if (key) state.pending.set(key, entry);
       queue.push(entry);
       // The transition must finish before any reentrant request can show a dialog.
       admitting++;
-      try { state.onQueued(); } catch { cancel(entry); } finally { admitting--; pump(); }
+      try { state.onQueued(reason); } catch { cancel(entry); } finally { admitting--; pump(); }
       return;
     }
   }

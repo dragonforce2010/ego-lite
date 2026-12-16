@@ -7,4 +7,9 @@ contextBridge.exposeInMainWorld('egoDesktop', {
     ipcRenderer.on('ego-state', listener);
     return () => ipcRenderer.removeListener('ego-state', listener);
   },
+  onCommand: callback => {
+    const listener = (_event, command) => callback(command);
+    ipcRenderer.on('ego-command', listener);
+    return () => ipcRenderer.removeListener('ego-command', listener);
+  },
 });
